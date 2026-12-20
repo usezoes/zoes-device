@@ -110,11 +110,19 @@ func start(ctx context.Context, avd string) (*launch, error) {
 	out, _ := adb(ctx, "devices", "-l")
 	l := &launch{exited: make(chan struct{}), output: &tail{}, before: parseDevices(string(out))}
 	args := []string{"-avd", avd, "-no-window", "-no-boot-anim"}
+	var display []string
 	if runtime.GOOS == "linux" && getenv("DISPLAY") == "" {
-		// With no display to open, the emulator hangs looking for a GPU on one.
-		args = append(args, "-gpu", "swiftshader_indirect")
+		// One set to draw with the graphics card gets the session's display to reach it through.
+		if drawsWithCard(avd) {
+			display = sessionDisplay(ctx)
+		}
+		if display == nil {
+			// With no display to open, the emulator hangs looking for a GPU on one.
+			args = append(args, "-gpu", "swiftshader_indirect")
+		}
 	}
 	cmd := command(context.Background(), "emulator", args...)
+	cmd.Env = append(cmd.Env, display...)
 	cmd.Stdout, cmd.Stderr = l.output, l.output
 	detach(cmd)
 	if err := cmd.Start(); err != nil {
