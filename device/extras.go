@@ -136,3 +136,30 @@ type Requirement struct {
 type Checker interface {
 	Requirements(ctx context.Context) []Requirement
 }
+
+// Power turns a backend's virtual devices off and makes them new again. A device's id may change as it turns off: an
+// emulator's is its adb serial only while it runs.
+type Power interface {
+	// Shutdown turns a device off, and returns once it is.
+	Shutdown(ctx context.Context, id string) error
+	// Erase deletes everything on a device, turning it off first. It returns the device's id now that it is off.
+	Erase(ctx context.Context, id string) (string, error)
+}
+
+// Maker adds virtual devices to this machine.
+type Maker interface {
+	// Offer is what Create would add.
+	Offer(ctx context.Context) Offer
+	// Create adds a common phone on the newest system installed here, and leaves it off.
+	Create(ctx context.Context) (Info, error)
+}
+
+// Offer is a device that can be made, or what is missing for it.
+type Offer struct {
+	Platform Platform `json:"platform"`
+	Name     string   `json:"name"`
+	OS       string   `json:"os,omitempty"`
+	// Missing is why it can't be made, and Fix what to ask someone, or their agent, to do about it.
+	Missing string `json:"missing,omitempty"`
+	Fix     string `json:"fix,omitempty"`
+}

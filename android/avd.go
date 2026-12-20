@@ -51,16 +51,8 @@ func parseAVDs(out string) []string {
 	return avds
 }
 
-func avdHome() string {
-	if dir := getenv("ANDROID_AVD_HOME"); dir != "" {
-		return dir
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".android", "avd")
-}
-
 func avdVersion(avd string) string {
-	config, err := os.ReadFile(filepath.Join(avdHome(), avd+".avd", "config.ini"))
+	config, err := os.ReadFile(filepath.Join(avdDir(avd), "config.ini"))
 	if err != nil {
 		return ""
 	}
@@ -75,11 +67,16 @@ func androidVersion(config string) string {
 		return ""
 	}
 	api, _ := strconv.Atoi(m[1])
+	return release(api)
+}
+
+// release is the version of Android with this API level.
+func release(api int) string {
 	// Android 13 is API 33, and each version since is one API level on; earlier ones don't map evenly.
 	if api >= 33 {
 		return strconv.Itoa(api - 20)
 	}
-	return "API " + m[1]
+	return fmt.Sprintf("API %d", api)
 }
 
 // launch is an emulator this process started.

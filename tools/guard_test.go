@@ -95,3 +95,22 @@ func TestASwipeStoppedHalfwayLiftsTheFinger(t *testing.T) {
 		t.Fatalf("%+v", last)
 	}
 }
+
+func (p *phone) Shutdown(context.Context, string) error        { return nil }
+func (p *phone) Erase(context.Context, string) (string, error) { return "", nil }
+
+func TestTurningADeviceOffIsPutToTheGuardWithoutOpeningIt(t *testing.T) {
+	var asked string
+	g := func(ctx context.Context, device, what string) (context.Context, func(error), error) {
+		asked = device + " " + what
+		return ctx, func(error) {}, nil
+	}
+	if err := run(t, &phone{}, g, "device_shutdown", `{"device":"avd:Pixel"}`); err != nil || asked != "avd:Pixel Turning it off" {
+		t.Fatalf("%v %q", err, asked)
+	}
+	no := errors.New("another agent has it")
+	g = func(ctx context.Context, _, _ string) (context.Context, func(error), error) { return ctx, nil, no }
+	if err := run(t, &phone{}, g, "device_shutdown", `{"device":"avd:Pixel"}`); !errors.Is(err, no) {
+		t.Fatal(err)
+	}
+}

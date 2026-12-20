@@ -24,8 +24,13 @@ type Hub struct {
 	linger   time.Duration
 	listWait time.Duration
 
+	// OnDown, when set, is called with the id of a device that was turned off or erased. Set before use.
+	OnDown func(id string)
+
 	mu   sync.Mutex
 	open map[string]*entry
+	// busy is the devices being turned off or erased, which nothing may open until that is over.
+	busy map[string]bool
 	// last is what each backend listed when it last could.
 	last map[device.Platform][]device.Info
 }
@@ -39,7 +44,7 @@ type entry struct {
 }
 
 func New(backends ...device.Backend) *Hub {
-	return &Hub{backends: backends, linger: linger, listWait: listWait, open: map[string]*entry{}, last: map[device.Platform][]device.Info{}}
+	return &Hub{backends: backends, linger: linger, listWait: listWait, open: map[string]*entry{}, busy: map[string]bool{}, last: map[device.Platform][]device.Info{}}
 }
 
 // Problem is a backend that can't run here, and why.
@@ -108,6 +113,10 @@ func (h *Hub) Requirements(ctx context.Context) map[device.Platform][]device.Req
 // Acquire opens id, or joins its open session. Call release when done with it.
 func (h *Hub) Acquire(ctx context.Context, id string) (device.Session, func(), error) {
 	h.mu.Lock()
+	if h.busy[id] {
+		h.mu.Unlock()
+		return nil, nil, device.ErrBusy
+	}
 	e, ok := h.open[id]
 	if !ok {
 		e = &entry{ready: make(chan struct{})}

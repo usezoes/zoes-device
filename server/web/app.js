@@ -87,7 +87,7 @@ const hideVeil = () => veil.classList.add('gone');
 function send(m) { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); }
 
 function connect(id) {
-  S.id = id;
+  S.id = id; S.seen = '';
   localStorage.setItem('zoes-device', id);
   ws?.close(); ws = null;
   S.es?.close(); S.es = null;
@@ -105,6 +105,8 @@ function openSocket(id) {
   // A viewer back on a link it knows starts where it last settled rather than finding it again.
   const bitrate = Number(localStorage.getItem(BITRATE_KEY));
   if (bitrate > 0) url.searchParams.set('bitrate', Math.round(bitrate));
+  // Coming back to a device someone turned off mustn't turn it on.
+  if (S.seen === id) url.searchParams.set('again', '');
   const sock = new WebSocket(url);
   sock.binaryType = 'arraybuffer';
   ws = sock;
@@ -121,7 +123,7 @@ function openSocket(id) {
 function onText(m) {
   if (m.type === 'device') {
     lastError = '';
-    S.info = m.info; S.screen = m.screen; S.features = m.features ?? {}; S.ready = true;
+    S.info = m.info; S.screen = m.screen; S.features = m.features ?? {}; S.ready = true; S.seen = S.id;
     S.devices = S.devices.map(d => (d.id === m.info.id ? { ...d, ...m.info } : d));
     renderAll();
     if (S.features.apps && !S.noApps) openApps();
