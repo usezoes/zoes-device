@@ -394,3 +394,22 @@ func TestAStreamWhoseServerDiesReportsIt(t *testing.T) {
 		t.Errorf("the failed stream's forward is still there: %s", fwd)
 	}
 }
+
+// An adb restart ends the server input goes through, while the device and whoever watches it carry on.
+func TestInputWorksAgainAfterItsServerDies(t *testing.T) {
+	s := openDevice(t)
+	ctx := context.Background()
+	shell(t, s, "am", "start", "-W", "-a", "android.settings.SETTINGS")
+	exec.Command("adb", "-s", s.Info().ID, "shell", "pkill -f control=true").Run()
+	time.Sleep(time.Second)
+	if err := s.Press(ctx, device.Home); err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		if strings.Contains(shell(t, s, "dumpsys window | grep mCurrentFocus"), "auncher") {
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	t.Fatal("Home didn't reach the device")
+}
