@@ -50,6 +50,8 @@ func output(ctx context.Context, stdin io.Reader, name string, args ...string) (
 
 type installedApp struct {
 	ID, Name, Version, Path string
+	// User is whether someone installed it, rather than Apple.
+	User bool
 }
 
 // parseListApps reads `simctl listapps` after plutil has turned its property list into JSON.
@@ -64,7 +66,8 @@ func parseListApps(b []byte) (map[string]installedApp, error) {
 		apps[id] = installedApp{ID: id,
 			Name:    first(str("CFBundleDisplayName"), str("CFBundleName"), id),
 			Version: first(str("CFBundleShortVersionString"), str("CFBundleVersion")),
-			Path:    str("Path")}
+			Path:    str("Path"),
+			User:    str("ApplicationType") == "User"}
 	}
 	return apps, nil
 }

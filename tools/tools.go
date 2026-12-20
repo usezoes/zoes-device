@@ -73,7 +73,7 @@ func Guarded(h *hub.Hub, g Guard) []Tool {
 		{Name: "device_type", Description: "Type text into the focused field. Tap the field first.", Schema: schema(`"text":{"type":"string","maxLength":2000}`, "text"), Run: t.typeText},
 		{Name: "device_press", Description: "Press a hardware button. back and app_switch are Android only.",
 			Schema: schema(`"button":{"type":"string","enum":["home","lock","volume_up","volume_down","back","app_switch"]}`, "button"), Run: t.press},
-	}, extraTools(t)...)
+	}, append(extraTools(t), appTools(t)...)...)
 }
 
 type toolset struct {
