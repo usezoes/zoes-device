@@ -30,7 +30,7 @@ func (s *session) UI(ctx context.Context) ([]device.Element, error) {
 	if err := s.refreshScreen(ctx); err != nil {
 		return nil, err
 	}
-	out, err := adb(ctx, "-s", s.info.ID, "exec-out", "uiautomator", "dump", "/dev/stdout")
+	out, err := s.dump(ctx)
 	if err != nil {
 		return nil, err
 	}
