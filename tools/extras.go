@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -19,6 +20,8 @@ func extraTools(t *toolset) []Tool {
 			Schema: schema(""), Run: t.app},
 		{Name: "device_settings", Description: "Read the device's settings (appearance, text size, contrast, reduce motion, color filters…) with the values each takes. Pass key and value to change one.",
 			Schema: schema(`"key":{"type":"string"},"value":{"type":"string"}`), Run: t.settings},
+		{Name: "device_key", Description: "Press a key of a keyboard, for what text can't carry: Enter, Backspace, Tab, ArrowDown. Several are held together, as ControlLeft and KeyA. Keys are DOM KeyboardEvent codes.",
+			Schema: schema(`"keys":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string"}}`, "keys"), Run: t.key},
 		{Name: "device_rotate", Description: "Turn the device.",
 			Schema: schema(`"orientation":{"type":"string","enum":["portrait","portrait_upside_down","landscape_left","landscape_right"]}`, "orientation"), Run: t.rotate},
 	}
@@ -101,4 +104,34 @@ func (t *toolset) rotate(ctx context.Context, args json.RawMessage) (any, error)
 		}
 		return "Turned to " + string(a.Orientation), r.Rotate(ctx, a.Orientation)
 	})
+}
+
+func (t *toolset) key(ctx context.Context, args json.RawMessage) (any, error) {
+	var a struct{ Keys []string }
+	if err := json.Unmarshal(args, &a); err != nil {
+		return nil, err
+	}
+	if len(a.Keys) == 0 {
+		return nil, errors.New("pass keys")
+	}
+	return t.with(ctx, args, "Pressing "+strings.Join(a.Keys, " + "), func(ctx context.Context, s device.Session) (any, error) {
+		kb, ok := s.(device.Keyboard)
+		if !ok {
+			return nil, device.ErrUnsupported
+		}
+		return "Pressed " + strings.Join(a.Keys, " + "), chord(ctx, kb, a.Keys)
+	})
+}
+
+// chord holds keys down together and lets them go, the last one first. Those down are let go even when ctx ends.
+func chord(ctx context.Context, kb device.Keyboard, keys []string) error {
+	var err error
+	down := 0
+	for ; down < len(keys) && err == nil; down++ {
+		err = kb.Key(ctx, device.Key{Code: keys[down], Down: true})
+	}
+	for down--; down >= 0; down-- {
+		err = errors.Join(err, kb.Key(context.WithoutCancel(ctx), device.Key{Code: keys[down]}))
+	}
+	return err
 }

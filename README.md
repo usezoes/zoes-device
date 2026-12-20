@@ -25,7 +25,7 @@ go run ./cmd/zoes-device devices          # JSON list
 Add `?device=<id>` to the page's address to open one device.
 
 MCP tools: `device_list`, `device_screenshot`, `device_ui`, `device_tap`, `device_swipe`, `device_type`, `device_press`,
-`device_app`, `device_settings`, `device_rotate`.
+`device_key`, `device_app`, `device_settings`, `device_rotate`.
 
 ## As a library
 

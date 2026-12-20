@@ -25,6 +25,8 @@ type uiHierarchy struct {
 }
 
 func (s *session) UI(ctx context.Context) ([]device.Element, error) {
+	s.uiMu.Lock()
+	defer s.uiMu.Unlock()
 	if err := s.refreshScreen(ctx); err != nil {
 		return nil, err
 	}
