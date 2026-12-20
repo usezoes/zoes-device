@@ -68,6 +68,32 @@ less. What it learned is kept while the screen is still: scrolling, an 8s pause,
 back at 53 fps and 98ms delay at once. 60 fps on Android over a slow link still needs a real device's hardware encoder
 to confirm.
 
+### Reading the screen
+
+Linux, Pixel 9 emulator (Android 16, 1080×2424), through `GET api/devices/{id}/ui` and `screenshot`.
+
+| | `uiautomator dump`, `screencap -p` | Now |
+|---|---|---|
+| A read after another, the screen still | 2.0–2.2s | 26–31ms |
+| A read after 12s with none | 2.0s | 1.1–1.2s |
+| Screenshot of the home screen, a picture behind it | 0.47–0.49s | 0.22–0.26s |
+| Screenshot of Settings, flat colour | 0.15–0.17s | 0.15–0.18s |
+
+`uiautomator dump` starts a process and connects to the screen for each read, and a new connection watches the screen
+for a second to know it is idle. `android/reader` stays connected for 10s after a read, so it knows when the screen
+last changed. Android gives the screen to one such connection at a time: while the reader stays, another tool's
+`uiautomator` or an instrumented test asking for `UiAutomation` is refused, as it was for the two seconds of each
+`uiautomator dump`. What it writes was compared with `uiautomator`'s on eight screens, one on its side: the same nodes
+and attributes, but for `hint`, `drawing-order` and `NAF`, which nothing here reads. Tried on Android 16 only; where
+the reader doesn't start, the read is `uiautomator`'s.
+
+The emulator hands over its pixels in ~0.12s whatever is on the screen, and packing them takes ~0.09s here; its own PNG
+takes as long as the picture is hard to pack. A phone's pixels would cross a cable, so its screenshot is still its own.
+
+With `hw.gpu.mode=host` in the AVD and the session's display, the same emulator on Linux (Intel and NVIDIA RTX 5070)
+draws Settings at `gfxinfo` p50 18ms, p90 19ms, 1.7% janky (legacy), against p50 22ms, p90 30ms, 41% left to choose:
+it picks lavapipe and SwANGLE there with a display too, saying the GPU's drivers may have a bug.
+
 ## Browsers
 
 | Host | WebCodecs | Plays via | Result |
