@@ -237,10 +237,6 @@ func (s *session) Type(ctx context.Context, text string) error {
 	return s.send(ctx, encodeText(text))
 }
 
-func (s *session) Screenshot(ctx context.Context) ([]byte, error) {
-	return adb(ctx, "-s", s.info.ID, "exec-out", "screencap", "-p")
-}
-
 func (s *session) Close() error {
 	s.mu.Lock()
 	s.closed = true
