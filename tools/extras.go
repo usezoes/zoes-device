@@ -11,6 +11,10 @@ import (
 
 func extraTools(t *toolset) []Tool {
 	return []Tool{
+		{Name: "device_logs", Description: "Read what an app logged lately, the newest last: the app in front, unless app names another, or is \"*\" for the whole device. Narrow it with level and contains.",
+			Schema: schema(`"app":{"type":"string","description":"App id from device_app."},"level":{"type":"string","enum":["debug","info","warn","error","fatal"],"description":"The least level to show."},"contains":{"type":"string"},"minutes":{"type":"integer","minimum":1,"maximum":60,"description":"How far back; 5 unless given."},"limit":{"type":"integer","minimum":1,"maximum":500,"description":"The most lines; 100 unless given."}`), Run: t.logs},
+		{Name: "device_crashes", Description: "List the apps that crashed or stopped answering lately, the newest first: why, where in the app's own code, and the stack of the newest. An iPhone's report comes up to a minute after the app died.",
+			Schema: schema(`"app":{"type":"string","description":"Only this app's."}`), Run: t.crashes},
 		{Name: "device_app", Description: "Which app is in front, with its id, version and process, and the CPU and memory it uses now.",
 			Schema: schema(""), Run: t.app},
 		{Name: "device_settings", Description: "Read the device's settings (appearance, text size, contrast, reduce motion, color filters…) with the values each takes. Pass key and value to change one.",
@@ -20,25 +24,34 @@ func extraTools(t *toolset) []Tool {
 	}
 }
 
+// inFront is the app on s's screen.
+func inFront(ctx context.Context, s device.Session) (device.App, error) {
+	a, ok := s.(device.Apps)
+	if !ok {
+		return device.App{}, device.ErrUnsupported
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ch, err := a.WatchApps(ctx)
+	if err != nil {
+		return device.App{}, err
+	}
+	app, ok := <-ch
+	if !ok {
+		return device.App{}, fmt.Errorf("couldn't tell which app is in front")
+	}
+	return app, nil
+}
+
 func (t *toolset) app(ctx context.Context, args json.RawMessage) (any, error) {
 	return t.with(ctx, args, "", func(ctx context.Context, s device.Session) (any, error) {
-		a, ok := s.(device.Apps)
-		if !ok {
-			return nil, device.ErrUnsupported
-		}
-		watch, cancel := context.WithCancel(ctx)
-		defer cancel()
-		ch, err := a.WatchApps(watch)
+		app, err := inFront(ctx, s)
 		if err != nil {
 			return nil, err
 		}
-		app, ok := <-ch
-		if !ok {
-			return nil, fmt.Errorf("couldn't tell which app is in front")
-		}
 		out := map[string]any{"app": app}
 		if app.PID != 0 {
-			if u, err := a.Usage(ctx, app); err == nil {
+			if u, err := s.(device.Apps).Usage(ctx, app); err == nil {
 				out["usage"] = u
 			}
 		}

@@ -18,7 +18,8 @@ func features(sess device.Session) map[string]bool {
 	_, settings := sess.(device.Settings)
 	_, rotate := sess.(device.Rotator)
 	_, keys := sess.(device.Keyboard)
-	return map[string]bool{"apps": apps, "settings": settings, "rotate": rotate, "keys": keys}
+	_, logs := sess.(device.Logs)
+	return map[string]bool{"apps": apps, "settings": settings, "rotate": rotate, "keys": keys, "logs": logs}
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
