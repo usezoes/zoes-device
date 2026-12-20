@@ -88,19 +88,19 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) withSettings(w http.ResponseWriter, r *http.Request, do func(device.Settings)) {
+func (s *Server) withSettings(w http.ResponseWriter, r *http.Request, do func(device.Session, device.Settings)) {
 	s.with(w, r, func(sess device.Session) {
 		st, ok := sess.(device.Settings)
 		if !ok {
 			reply(w, http.StatusNotImplemented, device.ErrUnsupported)
 			return
 		}
-		do(st)
+		do(sess, st)
 	})
 }
 
 func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
-	s.withSettings(w, r, func(st device.Settings) {
+	s.withSettings(w, r, func(_ device.Session, st device.Settings) {
 		values, err := st.ReadSettings(r.Context())
 		if err != nil {
 			reply(w, status(err), err)
@@ -116,11 +116,12 @@ func (s *Server) setSetting(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusBadRequest, err)
 		return
 	}
-	s.withSettings(w, r, func(st device.Settings) {
+	s.withSettings(w, r, func(sess device.Session, st device.Settings) {
 		if !device.Allowed(st.Settings(), body.Key, body.Value) {
 			reply(w, http.StatusBadRequest, fmt.Errorf("%w: no setting %q with value %q", errBadRequest, body.Key, body.Value))
 			return
 		}
+		s.used(sess)
 		if err := st.SetSetting(r.Context(), body.Key, body.Value); err != nil {
 			reply(w, status(err), err)
 			return

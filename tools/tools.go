@@ -4,6 +4,7 @@ package tools
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,11 @@ import (
 	"github.com/mingo023/zoes-device/device"
 	"github.com/mingo023/zoes-device/hub"
 )
+
+// Guard is asked before a tool uses a device, by the id its session has. does is what the call is about to do to it, as
+// in "Tapping Save", and empty for one that only looks. The context it returns ends the call when it is cancelled, and
+// done is told how the call went. An error refuses the call.
+type Guard func(ctx context.Context, device, does string) (during context.Context, done func(error), err error)
 
 type Tool struct {
 	Name        string
@@ -47,8 +53,12 @@ func schema(props string, required ...string) string {
 	return `{"type":"object","additionalProperties":false,"properties":{` + props + `},"required":` + string(req) + `}`
 }
 
-func Tools(h *hub.Hub) []Tool {
-	t := &toolset{h: h}
+// Tools are the tools on h's devices.
+func Tools(h *hub.Hub) []Tool { return Guarded(h, nil) }
+
+// Guarded is Tools with each use of a device put to g.
+func Guarded(h *hub.Hub, g Guard) []Tool {
+	t := &toolset{h: h, guard: g}
 	return append([]Tool{
 		{Name: "device_list", Description: "List the iOS simulators and Android emulators or phones this machine can show, and which are running.",
 			Schema: `{"type":"object","additionalProperties":false,"properties":{}}`, Run: t.list},
@@ -66,14 +76,17 @@ func Tools(h *hub.Hub) []Tool {
 	}, extraTools(t)...)
 }
 
-type toolset struct{ h *hub.Hub }
+type toolset struct {
+	h     *hub.Hub
+	guard Guard
+}
 
 type target struct {
 	Device string `json:"device"`
 }
 
-// with opens the device the arguments name, or the only running one.
-func (t *toolset) with(ctx context.Context, args json.RawMessage, do func(device.Session) (any, error)) (any, error) {
+// with opens the device the arguments name, or the only running one, for a call that does what does says.
+func (t *toolset) with(ctx context.Context, args json.RawMessage, does string, do func(context.Context, device.Session) (any, error)) (any, error) {
 	var a target
 	json.Unmarshal(args, &a)
 	id := a.Device
@@ -103,7 +116,16 @@ func (t *toolset) with(ctx context.Context, args json.RawMessage, do func(device
 		return nil, err
 	}
 	defer release()
-	return do(sess)
+	if t.guard == nil {
+		return do(ctx, sess)
+	}
+	ctx, done, err := t.guard(ctx, sess.Info().ID, does)
+	if err != nil {
+		return nil, err
+	}
+	out, err := do(ctx, sess)
+	done(err)
+	return out, err
 }
 
 func (t *toolset) list(ctx context.Context, _ json.RawMessage) (any, error) {
@@ -115,7 +137,7 @@ func (t *toolset) list(ctx context.Context, _ json.RawMessage) (any, error) {
 const screenshotEdge = 1200
 
 func (t *toolset) screenshot(ctx context.Context, args json.RawMessage) (any, error) {
-	return t.with(ctx, args, func(s device.Session) (any, error) {
+	return t.with(ctx, args, "", func(ctx context.Context, s device.Session) (any, error) {
 		b, err := s.Screenshot(ctx)
 		if err != nil {
 			return nil, err
@@ -146,7 +168,7 @@ func shrink(pngData []byte) (Image, error) {
 }
 
 func (t *toolset) ui(ctx context.Context, args json.RawMessage) (any, error) {
-	return t.with(ctx, args, func(s device.Session) (any, error) {
+	return t.with(ctx, args, "", func(ctx context.Context, s device.Session) (any, error) {
 		els, err := s.UI(ctx)
 		if err != nil {
 			return nil, err
@@ -195,20 +217,46 @@ func (t *toolset) tap(ctx context.Context, args json.RawMessage) (any, error) {
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, err
 	}
-	return t.with(ctx, args, func(s device.Session) (any, error) {
+	return t.with(ctx, args, a.does(), func(ctx context.Context, s device.Session) (any, error) {
 		x, y, err := a.point(ctx, s)
 		if err != nil {
 			return nil, err
 		}
-		if err := s.Touch(ctx, device.Touch{Phase: device.Down, X: x, Y: y}); err != nil {
-			return nil, err
-		}
-		time.Sleep(50 * time.Millisecond)
-		if err := s.Touch(ctx, device.Touch{Phase: device.Up, X: x, Y: y}); err != nil {
+		if err := drag(ctx, s, x, y, x, y, 50*time.Millisecond, 1); err != nil {
 			return nil, err
 		}
 		return fmt.Sprintf("Tapped at x=%.3f y=%.3f", x, y), nil
 	})
+}
+
+func (a tapArgs) does() string {
+	if what := cmp.Or(a.Label, a.ID); what != "" {
+		return fmt.Sprintf("Tapping %q", what)
+	}
+	return "Tapping"
+}
+
+// drag puts a finger down at one point and lifts it at another, over took in steps. Stopped halfway, it lifts the
+// finger where it is.
+func drag(ctx context.Context, s device.Session, fromX, fromY, toX, toY float64, took time.Duration, steps int) error {
+	x, y := fromX, fromY
+	if err := s.Touch(ctx, device.Touch{Phase: device.Down, X: x, Y: y}); err != nil {
+		return err
+	}
+	var err error
+	for i := 1; i <= steps && err == nil; i++ {
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-time.After(took / time.Duration(steps)):
+			f := float64(i) / float64(steps)
+			x, y = fromX+(toX-fromX)*f, fromY+(toY-fromY)*f
+			if i < steps {
+				err = s.Touch(ctx, device.Touch{Phase: device.Move, X: x, Y: y})
+			}
+		}
+	}
+	return errors.Join(err, s.Touch(context.WithoutCancel(ctx), device.Touch{Phase: device.Up, X: x, Y: y}))
 }
 
 func (a tapArgs) point(ctx context.Context, s device.Session) (float64, float64, error) {
@@ -267,23 +315,10 @@ func (t *toolset) swipe(ctx context.Context, args json.RawMessage) (any, error) 
 	if a.DurationMS == 0 {
 		a.DurationMS = 300
 	}
-	return t.with(ctx, args, func(s device.Session) (any, error) {
-		steps := max(2, a.DurationMS/16)
-		for i := 0; i <= steps; i++ {
-			f := float64(i) / float64(steps)
-			phase := device.Move
-			switch i {
-			case 0:
-				phase = device.Down
-			case steps:
-				phase = device.Up
-			}
-			if err := s.Touch(ctx, device.Touch{Phase: phase, X: a.FromX + (a.ToX-a.FromX)*f, Y: a.FromY + (a.ToY-a.FromY)*f}); err != nil {
-				return nil, err
-			}
-			if i < steps {
-				time.Sleep(time.Duration(a.DurationMS) * time.Millisecond / time.Duration(steps))
-			}
+	return t.with(ctx, args, "Swiping", func(ctx context.Context, s device.Session) (any, error) {
+		took := time.Duration(a.DurationMS) * time.Millisecond
+		if err := drag(ctx, s, a.FromX, a.FromY, a.ToX, a.ToY, took, max(2, a.DurationMS/16)); err != nil {
+			return nil, err
 		}
 		return "Swiped", nil
 	})
@@ -296,7 +331,7 @@ func (t *toolset) typeText(ctx context.Context, args json.RawMessage) (any, erro
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, err
 	}
-	return t.with(ctx, args, func(s device.Session) (any, error) {
+	return t.with(ctx, args, "Typing", func(ctx context.Context, s device.Session) (any, error) {
 		return "Typed", s.Type(ctx, a.Text)
 	})
 }
@@ -308,7 +343,7 @@ func (t *toolset) press(ctx context.Context, args json.RawMessage) (any, error) 
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, err
 	}
-	return t.with(ctx, args, func(s device.Session) (any, error) {
+	return t.with(ctx, args, "Pressing "+strings.ReplaceAll(a.Button, "_", " "), func(ctx context.Context, s device.Session) (any, error) {
 		return "Pressed " + a.Button, s.Press(ctx, device.Button(a.Button))
 	})
 }

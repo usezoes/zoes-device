@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/mingo023/zoes-device/device"
 )
@@ -20,7 +21,7 @@ func extraTools(t *toolset) []Tool {
 }
 
 func (t *toolset) app(ctx context.Context, args json.RawMessage) (any, error) {
-	return t.with(ctx, args, func(s device.Session) (any, error) {
+	return t.with(ctx, args, "", func(ctx context.Context, s device.Session) (any, error) {
 		a, ok := s.(device.Apps)
 		if !ok {
 			return nil, device.ErrUnsupported
@@ -50,7 +51,11 @@ func (t *toolset) settings(ctx context.Context, args json.RawMessage) (any, erro
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, err
 	}
-	return t.with(ctx, args, func(s device.Session) (any, error) {
+	does := ""
+	if a.Key != "" {
+		does = "Changing " + strings.ReplaceAll(a.Key, "_", " ")
+	}
+	return t.with(ctx, args, does, func(ctx context.Context, s device.Session) (any, error) {
 		st, ok := s.(device.Settings)
 		if !ok {
 			return nil, device.ErrUnsupported
@@ -76,7 +81,7 @@ func (t *toolset) rotate(ctx context.Context, args json.RawMessage) (any, error)
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, err
 	}
-	return t.with(ctx, args, func(s device.Session) (any, error) {
+	return t.with(ctx, args, "Turning it", func(ctx context.Context, s device.Session) (any, error) {
 		r, ok := s.(device.Rotator)
 		if !ok {
 			return nil, device.ErrUnsupported
