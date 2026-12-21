@@ -3,7 +3,7 @@
 Shows and drives iOS simulators and Android devices from a browser, and gives agents the same devices over MCP.
 
 - **iOS simulators** through [idb_companion](https://github.com/facebook/idb) (gRPC): H.264 from VideoToolbox, HID touch, buttons and keys, accessibility tree.
-- **Android** (emulators and USB devices) through the [scrcpy](https://github.com/Genymobile/scrcpy) server: H.264 from MediaCodec, touch, keys and text over scrcpy's control socket, `uiautomator` for the tree.
+- **Android** (emulators and USB devices) through the [scrcpy](https://github.com/Genymobile/scrcpy) server: H.264 from MediaCodec, touch, keys and text over scrcpy's control socket, and for the tree a reader of our own that stays on the device (`android/reader`), with `uiautomator` where it doesn't run.
 - **Adaptive stream:** the bitrate follows what the viewer's link delivers, and the picture shrinks with it so the frame rate stays at 60.
 - **The page** decodes with WebCodecs, or with Media Source Extensions where WebCodecs is missing (plain http off
   loopback in Chromium). Add `?mse=1` to force the fallback.

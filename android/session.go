@@ -46,6 +46,11 @@ type session struct {
 
 	// uiMu has the screen read one at a time: Android ends a second uiautomator while one runs.
 	uiMu sync.Mutex
+	// reader is the screen reader on the device while it stays, which mu guards. readerThere is its jar having been
+	// pushed, and readerTurn whether the next read is its own, which uiMu guards.
+	reader      *reader
+	readerThere bool
+	readerTurn  readerTurn
 }
 
 func openSession(ctx context.Context, info device.Info) (device.Session, error) {
@@ -82,18 +87,23 @@ func (s *session) startControl(ctx context.Context) error {
 	return nil
 }
 
-// pushServer puts scrcpy's server on the device. adb pushes files only, so it passes through one.
+// pushServer puts scrcpy's server on the device.
 func (s *session) pushServer(ctx context.Context) error {
-	f, err := os.CreateTemp("", "zoes-scrcpy-*.jar")
+	return s.push(ctx, serverJar, s.remote)
+}
+
+// push puts jar on the device at remote. adb pushes files only, so it passes through one.
+func (s *session) push(ctx context.Context, jar []byte, remote string) error {
+	f, err := os.CreateTemp("", "zoes-device-*.jar")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	_, err = f.Write(serverJar)
+	_, err = f.Write(jar)
 	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	_, err = adb(ctx, "-s", s.info.ID, "push", f.Name(), s.remote)
+	_, err = adb(ctx, "-s", s.info.ID, "push", f.Name(), remote)
 	return err
 }
 
@@ -237,10 +247,6 @@ func (s *session) Type(ctx context.Context, text string) error {
 	return s.send(ctx, encodeText(text))
 }
 
-func (s *session) Screenshot(ctx context.Context) ([]byte, error) {
-	return adb(ctx, "-s", s.info.ID, "exec-out", "screencap", "-p")
-}
-
 func (s *session) Close() error {
 	s.mu.Lock()
 	s.closed = true
@@ -248,9 +254,14 @@ func (s *session) Close() error {
 	for st := range s.streams {
 		streams = append(streams, st)
 	}
+	reader := s.reader
+	s.reader = nil
 	s.mu.Unlock()
 	for _, st := range streams {
 		st.Close()
+	}
+	if reader != nil {
+		reader.stop()
 	}
 	s.controlMu.Lock()
 	if s.control != nil {
@@ -261,7 +272,7 @@ func (s *session) Close() error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), serverExitTimeout)
 	defer cancel()
-	_, err := adbShell(ctx, s.info.ID, "rm -f "+s.remote)
+	_, err := adbShell(ctx, s.info.ID, "rm -f "+s.remote+" "+s.readerPath())
 	return err
 }
 
