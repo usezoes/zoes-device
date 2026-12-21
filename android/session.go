@@ -39,6 +39,8 @@ type session struct {
 
 	controlMu sync.Mutex
 	control   *server
+	// lost is closed once the control server is gone, which an adb restart does to it while the device runs on.
+	lost chan struct{}
 
 	mods modifiers
 }
@@ -55,14 +57,26 @@ func openSession(ctx context.Context, info device.Info) (device.Session, error) 
 	if err := s.pushServer(ctx); err != nil {
 		return nil, err
 	}
-	var err error
-	s.control, err = s.startServer(ctx, serverOptions{control: true})
-	if err != nil {
+	if err := s.startControl(ctx); err != nil {
 		s.Close()
 		return nil, err
 	}
-	go io.Copy(io.Discard, s.control.conn) // device messages we don't use must not back up
 	return s, nil
+}
+
+// startControl starts the server input goes through. The caller holds controlMu, or is alone with the session.
+func (s *session) startControl(ctx context.Context) error {
+	srv, err := s.startServer(ctx, serverOptions{control: true})
+	if err != nil {
+		return err
+	}
+	lost := make(chan struct{})
+	go func() {
+		io.Copy(io.Discard, srv.conn) // device messages we don't use must not back up
+		close(lost)
+	}()
+	s.control, s.lost = srv, lost
+	return nil
 }
 
 // pushServer puts scrcpy's server on the device. adb pushes files only, so it passes through one.
@@ -182,6 +196,15 @@ func (s *session) send(ctx context.Context, msg []byte) error {
 	defer s.controlMu.Unlock()
 	if s.control == nil {
 		return errClosed
+	}
+	select {
+	case <-s.lost:
+		gone := s.control
+		if err := s.startControl(ctx); err != nil {
+			return err
+		}
+		go gone.stop()
+	default:
 	}
 	deadline := time.Now().Add(controlWriteTimeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {

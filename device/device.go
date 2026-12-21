@@ -139,4 +139,5 @@ var (
 	ErrNotFound    = errors.New("no such device")
 	ErrNotBooted   = errors.New("the device isn't running")
 	ErrUnsupported = errors.New("this device can't do that")
+	ErrBusy        = errors.New("the device is being turned off or erased")
 )

@@ -61,6 +61,10 @@ func New(h *hub.Hub, opts Options) *Server {
 	s.mux.HandleFunc("GET /api/devices/{id}/ui", s.ui)
 	s.mux.HandleFunc("POST /api/devices/{id}/input", s.input)
 	s.mux.HandleFunc("GET /api/setup", s.setup)
+	s.mux.HandleFunc("GET /api/new", s.offers)
+	s.mux.HandleFunc("POST /api/new", s.create)
+	s.mux.HandleFunc("POST /api/devices/{id}/shutdown", s.shutdown)
+	s.mux.HandleFunc("POST /api/devices/{id}/erase", s.erase)
 	s.mux.HandleFunc("GET /api/devices/{id}/app", s.watchApps)
 	s.mux.HandleFunc("GET /api/devices/{id}/apps/{app}/icon", s.appIcon)
 	s.mux.HandleFunc("GET /api/devices/{id}/usage", s.usage)
@@ -103,6 +107,8 @@ func status(err error) int {
 		return http.StatusNotImplemented
 	case errors.Is(err, errBadRequest):
 		return http.StatusBadRequest
+	case errors.Is(err, device.ErrBusy):
+		return http.StatusConflict
 	}
 	return http.StatusBadGateway
 }
@@ -130,7 +136,12 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	c.SetReadLimit(1 << 20)
 	ctx := r.Context()
-	sess, release, err := s.hub.Acquire(ctx, r.PathValue("id"))
+	acquire := s.hub.Acquire
+	if r.URL.Query().Has("again") {
+		// A stream that broke because its device was turned off mustn't turn it on as it reconnects.
+		acquire = s.hub.Running
+	}
+	sess, release, err := acquire(ctx, r.PathValue("id"))
 	if err != nil {
 		b, _ := json.Marshal(map[string]string{"type": "error", "message": err.Error()})
 		c.Write(ctx, websocket.MessageText, b)

@@ -73,6 +73,7 @@ func Guarded(h *hub.Hub, g Guard) []Tool {
 		{Name: "device_type", Description: "Type text into the focused field. Tap the field first.", Schema: schema(`"text":{"type":"string","maxLength":2000}`, "text"), Run: t.typeText},
 		{Name: "device_press", Description: "Press a hardware button. back and app_switch are Android only.",
 			Schema: schema(`"button":{"type":"string","enum":["home","lock","volume_up","volume_down","back","app_switch"]}`, "button"), Run: t.press},
+		{Name: "device_shutdown", Description: "Turn a simulator or emulator off. Any other tool turns it on again.", Schema: schema(""), Run: t.shutdown},
 	}, append(extraTools(t), appTools(t)...)...)
 }
 
@@ -85,31 +86,38 @@ type target struct {
 	Device string `json:"device"`
 }
 
-// with opens the device the arguments name, or the only running one, for a call that does what does says.
-func (t *toolset) with(ctx context.Context, args json.RawMessage, does string, do func(context.Context, device.Session) (any, error)) (any, error) {
+// named is the device the arguments name, or the only running one.
+func (t *toolset) named(ctx context.Context, args json.RawMessage) (string, error) {
 	var a target
 	json.Unmarshal(args, &a)
-	id := a.Device
-	if id == "" {
-		list, _ := t.h.List(ctx)
-		var running []device.Info
-		for _, d := range list {
-			if d.Booted {
-				running = append(running, d)
-			}
+	if a.Device != "" {
+		return a.Device, nil
+	}
+	list, _ := t.h.List(ctx)
+	var running []device.Info
+	for _, d := range list {
+		if d.Booted {
+			running = append(running, d)
 		}
-		switch len(running) {
-		case 0:
-			return nil, errors.New("no device is running; start a simulator or emulator, or pass device from device_list")
-		case 1:
-			id = running[0].ID
-		default:
-			names := make([]string, len(running))
-			for i, d := range running {
-				names[i] = fmt.Sprintf("%s (%s)", d.Name, d.ID)
-			}
-			return nil, fmt.Errorf("several devices are running, pass device: %s", strings.Join(names, ", "))
-		}
+	}
+	switch len(running) {
+	case 0:
+		return "", errors.New("no device is running; start a simulator or emulator, or pass device from device_list")
+	case 1:
+		return running[0].ID, nil
+	}
+	names := make([]string, len(running))
+	for i, d := range running {
+		names[i] = fmt.Sprintf("%s (%s)", d.Name, d.ID)
+	}
+	return "", fmt.Errorf("several devices are running, pass device: %s", strings.Join(names, ", "))
+}
+
+// with opens the device the arguments name, or the only running one, for a call that does what does says.
+func (t *toolset) with(ctx context.Context, args json.RawMessage, does string, do func(context.Context, device.Session) (any, error)) (any, error) {
+	id, err := t.named(ctx, args)
+	if err != nil {
+		return nil, err
 	}
 	sess, release, err := t.h.Acquire(ctx, id)
 	if err != nil {
