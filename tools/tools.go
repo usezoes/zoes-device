@@ -50,7 +50,7 @@ func schema(props string, required ...string) string {
 func Tools(h *hub.Hub) []Tool {
 	t := &toolset{h: h}
 	return append([]Tool{
-		{Name: "device_list", Description: "List the iOS simulators and Android emulators or phones this Mac can show, and which are running.",
+		{Name: "device_list", Description: "List the iOS simulators and Android emulators or phones this machine can show, and which are running.",
 			Schema: `{"type":"object","additionalProperties":false,"properties":{}}`, Run: t.list},
 		{Name: "device_screenshot", Description: "See the device's screen now, as an image.", Schema: schema(""), Run: t.screenshot},
 		{Name: "device_ui", Description: "Read the screen as a list of accessibility elements: type, label, id and where it is (x, y, w, h as fractions of the screen). Prefer this to a screenshot for finding what to tap.",

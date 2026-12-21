@@ -10,10 +10,9 @@ Shows and drives iOS simulators and Android devices from a browser, and gives ag
 
 ## Needs
 
-```sh
-brew tap facebook/fb && brew install idb-companion   # iOS
-brew install scrcpy                                  # Android (brings the server jar and adb)
-```
+- **iOS**, on a Mac: Xcode, and `brew tap facebook/fb && brew install idb-companion`.
+- **Android**, on macOS, Linux or Windows: `adb`, and for emulators the SDK's `emulator` with an AVD. Both are found on
+  `PATH`, under `ANDROID_HOME`, or where Android Studio puts the SDK. scrcpy's server comes with this package.
 
 ## Use
 

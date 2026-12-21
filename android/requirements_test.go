@@ -17,12 +17,3 @@ func TestTheAdbVersionFallsBackToTheProtocolsWhenThereIsNoRelease(t *testing.T) 
 		t.Fatalf("got %q", got)
 	}
 }
-
-func TestTheScrcpyVersionIsOnTheFirstLine(t *testing.T) {
-	if got := parseScrcpyVersion("scrcpy 5.1 <https://github.com/Genymobile/scrcpy>\n\nDependencies:\n"); got != "5.1" {
-		t.Fatalf("got %q", got)
-	}
-	if got := parseScrcpyVersion("not scrcpy"); got != "" {
-		t.Fatalf("got %q", got)
-	}
-}

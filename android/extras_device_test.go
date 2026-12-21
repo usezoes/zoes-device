@@ -62,7 +62,8 @@ func TestTheFrontAppFollowsWhatIsLaunched(t *testing.T) {
 	if !first.Home || first.Name != "Home" {
 		t.Fatalf("the launcher isn't Home: %+v", first)
 	}
-	shell(t, s, "monkey", "-p", "com.android.settings", "-c", "android.intent.category.LAUNCHER", "1")
+	// Cleared, since Settings would otherwise come back on the page another test left, which may be another app's.
+	shell(t, s, "am", "start", "--activity-clear-task", "-a", "android.settings.SETTINGS")
 	var app device.App
 	for app = range ch {
 		t.Logf("then: %+v", app)
@@ -148,7 +149,7 @@ func TestRequirementsAreFoundOnThisMachine(t *testing.T) {
 	start := time.Now()
 	reqs := Backend{}.Requirements(context.Background())
 	t.Logf("%+v in %s", reqs, time.Since(start))
-	if len(reqs) != 2 || reqs[0].Found == "" {
+	if len(reqs) != 1 || reqs[0].Found == "" {
 		t.Fatalf("got %+v", reqs)
 	}
 }

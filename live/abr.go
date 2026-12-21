@@ -29,8 +29,12 @@ type Sample struct {
 	Window time.Duration
 	// AckedBytes is what the client confirmed receiving in the window.
 	AckedBytes int
+	// SentBytes is AckedBytes and what was still on its way as the window ended.
+	SentBytes int
 	// Delay is the longest a frame took from being sent to being acknowledged.
 	Delay time.Duration
+	// Least is the shortest a frame took to be acknowledged, or 0 if none was.
+	Least time.Duration
 	// Backlog is the client's decode queue.
 	Backlog int
 	// Dropped is how many frames the server dropped to keep the delay bounded.
@@ -38,10 +42,16 @@ type Sample struct {
 }
 
 const (
+	// congestedDelay is how far over the link's trip a frame may run before the link counts as congested.
 	congestedDelay = 250 * time.Millisecond
+	// standing is how far over the trip a window's quickest frame must run too. A key frame, or a packet sent again,
+	// is slow on its own and those after it aren't; behind a queue every frame is.
+	standing       = 50 * time.Millisecond
 	congestedQueue = 8
-	settle         = time.Second
-	probeAfter     = 4 * time.Second
+	// The trip is looked for again this often, so a link that moves to a longer route isn't congested for good.
+	tripFor    = 10 * time.Second
+	settle     = time.Second
+	probeAfter = 4 * time.Second
 	// Until the link first congests, the rate doubles after a short clear spell, so a low start, picked so slow
 	// links don't open frozen, reaches a fast link's ceiling in seconds instead of half a minute.
 	slowStartAfter = 500 * time.Millisecond
@@ -59,6 +69,9 @@ type Controller struct {
 	holdUntil  time.Time
 	failed     int
 	failedTill time.Time
+	// trips are the shortest delays seen since tripSince and in the stretch before it.
+	trips     [2]time.Duration
+	tripSince time.Time
 }
 
 func NewController(lim Limits) *Controller {
@@ -67,14 +80,35 @@ func NewController(lim Limits) *Controller {
 
 func (c *Controller) Bitrate() int { return c.bitrate }
 
+// Trip is how long a frame takes on an empty link: a machine far away is slow to answer without being congested.
+func (c *Controller) Trip() time.Duration {
+	if c.trips[1] == 0 || c.trips[0] != 0 && c.trips[0] < c.trips[1] {
+		return c.trips[0]
+	}
+	return c.trips[1]
+}
+
+func (c *Controller) took(now time.Time, least time.Duration) {
+	if now.Sub(c.tripSince) >= tripFor && c.trips[0] != 0 {
+		c.trips, c.tripSince = [2]time.Duration{0, c.trips[0]}, now
+	}
+	if least > 0 && (c.trips[0] == 0 || least < c.trips[0]) {
+		c.trips[0] = least
+	}
+}
+
 // Update takes the last window and returns the bitrate to stream at.
 func (c *Controller) Update(now time.Time, s Sample) int {
+	c.took(now, s.Least)
 	if now.Before(c.holdUntil) {
 		return c.bitrate
 	}
-	if s.Delay > congestedDelay || s.Backlog > congestedQueue || s.Dropped > 0 {
+	queued := s.Delay > c.Trip()+congestedDelay && (s.Least == 0 || s.Least > c.Trip()+standing)
+	if queued || s.Backlog > congestedQueue || s.Dropped > 0 {
 		next := int(float64(c.bitrate) * 0.7)
-		if s.Window > 0 && s.AckedBytes > 0 {
+		// A screen that was nearly still sent too little to show what the link carries.
+		busy := float64(s.SentBytes*8) >= float64(c.bitrate)/2*s.Window.Seconds()
+		if s.Window > 0 && s.AckedBytes > 0 && busy {
 			delivered := int(float64(s.AckedBytes*8) / s.Window.Seconds() * 0.85)
 			next = min(next, delivered)
 		}

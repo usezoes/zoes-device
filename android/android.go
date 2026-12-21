@@ -7,71 +7,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/mingo023/zoes-device/device"
 )
 
-var serverJarPaths = []string{
-	"/opt/homebrew/share/scrcpy/scrcpy-server",
-	"/usr/local/share/scrcpy/scrcpy-server",
-	"/usr/share/scrcpy/scrcpy-server",
-}
-
 // Backend is the Android device.Backend. The zero value is ready to use.
 type Backend struct{}
 
 func (Backend) Platform() device.Platform { return device.Android }
 
-// toolDirs are where adb and scrcpy are installed, for hosts launchd starts with a bare PATH.
-var toolDirs = []string{"/opt/homebrew/bin", "/usr/local/bin"}
-
-// tool is name's path: on PATH, else in an Android SDK or toolDirs, else name itself so running it says it's missing.
-func tool(name string) string {
-	if p, err := exec.LookPath(name); err == nil {
-		return p
-	}
-	dirs := toolDirs
-	if sub := map[string]string{"adb": "platform-tools", "emulator": "emulator"}[name]; sub != "" {
-		home, _ := os.UserHomeDir()
-		dirs = append([]string{filepath.Join(home, "Library/Android/sdk", sub)}, dirs...)
-		if sdk := os.Getenv("ANDROID_HOME"); sdk != "" {
-			dirs = append([]string{filepath.Join(sdk, sub)}, dirs...)
-		}
-	}
-	for _, d := range dirs {
-		if p := filepath.Join(d, name); isExec(p) {
-			return p
-		}
-	}
-	return name
-}
-
-func isExec(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0
-}
-
 func (Backend) Available(context.Context) error {
-	if _, err := exec.LookPath(tool("adb")); err != nil {
+	if !filepath.IsAbs(tool("adb")) {
 		return errors.New("adb isn't installed or isn't on PATH (install Android platform-tools)")
 	}
-	if _, err := serverJar(); err != nil {
-		return err
-	}
 	return nil
-}
-
-func serverJar() (string, error) {
-	for _, p := range serverJarPaths {
-		if _, err := os.Stat(p); err == nil {
-			return p, nil
-		}
-	}
-	return "", fmt.Errorf("scrcpy %s server isn't installed (brew install scrcpy); looked in %s", serverVersion, strings.Join(serverJarPaths, ", "))
 }
 
 // List is the devices adb sees, then the emulators that could be started.
@@ -96,16 +47,20 @@ func (b Backend) listRunning(ctx context.Context) ([]device.Info, error) {
 	}
 	var infos []device.Info
 	for _, d := range parseDevices(string(out)) {
-		info := device.Info{ID: d.serial, Name: d.name(), Platform: device.Android, Kind: device.Physical, Booted: d.state == "device"}
-		if strings.HasPrefix(d.serial, "emulator-") {
-			info.Kind = device.Emulator
-		}
-		if info.Booted {
-			info.OS, info.Name = deviceDetails(ctx, d)
-		}
-		infos = append(infos, info)
+		infos = append(infos, describe(ctx, d))
 	}
 	return infos, nil
+}
+
+func describe(ctx context.Context, d listedDevice) device.Info {
+	info := device.Info{ID: d.serial, Name: d.name(), Platform: device.Android, Kind: device.Physical, Booted: d.state == "device"}
+	if strings.HasPrefix(d.serial, "emulator-") {
+		info.Kind = device.Emulator
+	}
+	if info.Booted {
+		info.OS, info.Name = deviceDetails(ctx, d)
+	}
+	return info
 }
 
 func (b Backend) Open(ctx context.Context, id string) (device.Session, error) {
@@ -186,7 +141,7 @@ func deviceDetails(ctx context.Context, d listedDevice) (osVersion, name string)
 }
 
 func adb(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, tool("adb"), args...)
+	cmd := command(ctx, "adb", args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

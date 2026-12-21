@@ -4,9 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,7 +25,7 @@ func avdName(avd string) string { return strings.ReplaceAll(avd, "_", " ") }
 func avdOf(name string) string { return strings.ReplaceAll(name, " ", "_") }
 
 func offlineAVDs(ctx context.Context, running map[string]bool) []device.Info {
-	out, err := exec.CommandContext(ctx, tool("emulator"), "-list-avds").Output()
+	out, err := command(ctx, "emulator", "-list-avds").Output()
 	if err != nil {
 		return nil
 	}
@@ -51,7 +52,7 @@ func parseAVDs(out string) []string {
 }
 
 func avdHome() string {
-	if dir := os.Getenv("ANDROID_AVD_HOME"); dir != "" {
+	if dir := getenv("ANDROID_AVD_HOME"); dir != "" {
 		return dir
 	}
 	home, _ := os.UserHomeDir()
@@ -81,38 +82,118 @@ func androidVersion(config string) string {
 	return "API " + m[1]
 }
 
-// booting holds the AVDs whose emulator this process started and which haven't exited, so each starts once.
-var booting sync.Map
+// launch is an emulator this process started.
+type launch struct {
+	exited chan struct{}
+	output *tail
+	// before is the devices adb listed as it started, which aren't it.
+	before []listedDevice
+}
 
-const bootTimeout = 3 * time.Minute
+// launches holds the AVDs whose emulator this process started and which haven't exited, so each starts once.
+var (
+	launchMu sync.Mutex
+	launches = map[string]*launch{}
+)
+
+const (
+	bootTimeout = 3 * time.Minute
+	// unauthorizedFor is how long an emulator may refuse this machine's adb key before booting it is given up: one
+	// still starting does for a moment.
+	unauthorizedFor = 30 * time.Second
+)
+
+// start runs avd's emulator, or joins the one this process already runs.
+func start(ctx context.Context, avd string) (*launch, error) {
+	launchMu.Lock()
+	defer launchMu.Unlock()
+	if l := launches[avd]; l != nil {
+		return l, nil
+	}
+	out, _ := adb(ctx, "devices", "-l")
+	l := &launch{exited: make(chan struct{}), output: &tail{}, before: parseDevices(string(out))}
+	args := []string{"-avd", avd, "-no-window", "-no-boot-anim"}
+	if runtime.GOOS == "linux" && getenv("DISPLAY") == "" {
+		// With no display to open, the emulator hangs looking for a GPU on one.
+		args = append(args, "-gpu", "swiftshader_indirect")
+	}
+	cmd := command(context.Background(), "emulator", args...)
+	cmd.Stdout, cmd.Stderr = l.output, l.output
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("couldn't start %s: %w", avdName(avd), err)
+	}
+	launches[avd] = l
+	go func() {
+		_ = cmd.Wait()
+		launchMu.Lock()
+		delete(launches, avd)
+		launchMu.Unlock()
+		close(l.exited)
+	}()
+	return l, nil
+}
+
+// whyExited is the emulator's own reason for stopping, from what it printed, or "".
+func whyExited(out string) string {
+	why := ""
+	for _, line := range strings.Split(out, "\n") {
+		level, text, ok := strings.Cut(line, "|")
+		if ok && (strings.Contains(level, "ERROR") || strings.Contains(level, "FATAL")) {
+			why = strings.TrimSpace(text)
+		}
+	}
+	return why
+}
 
 func (b Backend) boot(ctx context.Context, avd string) (device.Info, error) {
 	ctx, cancel := context.WithTimeout(ctx, bootTimeout)
 	defer cancel()
-	if _, started := booting.LoadOrStore(avd, true); !started {
-		cmd := exec.Command(tool("emulator"), "-avd", avd, "-no-window", "-no-boot-anim")
-		detach(cmd)
-		if err := cmd.Start(); err != nil {
-			booting.Delete(avd)
-			return device.Info{}, fmt.Errorf("couldn't start %s: %w", avd, err)
-		}
-		go func() { _ = cmd.Wait(); booting.Delete(avd) }()
+	l, err := start(ctx, avd)
+	if err != nil {
+		return device.Info{}, err
 	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	var refused time.Time
 	for {
-		infos, _ := b.listRunning(ctx)
-		for _, info := range infos {
-			if info.Booted && info.Name == avdName(avd) && booted(ctx, info.ID) {
+		out, _ := adb(ctx, "devices", "-l")
+		listed := parseDevices(string(out))
+		for _, d := range listed {
+			if d.state != "device" || !strings.HasPrefix(d.serial, "emulator-") {
+				continue
+			}
+			if info := describe(ctx, d); info.Name == avdName(avd) && booted(ctx, info.ID) {
 				return info, nil
 			}
 		}
+		if !l.refused(listed) {
+			refused = time.Time{}
+		} else if refused.IsZero() {
+			refused = time.Now()
+		} else if time.Since(refused) > unauthorizedFor {
+			return device.Info{}, fmt.Errorf("%s doesn't accept this machine's adb key; start it from Android Studio and allow USB debugging, or wipe its data", avdName(avd))
+		}
 		select {
+		case <-l.exited:
+			if why := whyExited(l.output.String()); why != "" {
+				return device.Info{}, fmt.Errorf("%s didn't start: %s", avdName(avd), why)
+			}
+			return device.Info{}, fmt.Errorf("%s stopped while starting", avdName(avd))
 		case <-ctx.Done():
-			return device.Info{}, ctx.Err()
+			return device.Info{}, fmt.Errorf("%s didn't finish starting: %w", avdName(avd), ctx.Err())
 		case <-tick.C:
 		}
 	}
+}
+
+// refused says whether an emulator that came up since l started takes no commands from this machine. Which AVD it is
+// can't be asked of it.
+func (l *launch) refused(listed []listedDevice) bool {
+	return slices.ContainsFunc(listed, func(d listedDevice) bool {
+		known := slices.ContainsFunc(l.before, func(b listedDevice) bool { return b.serial == d.serial })
+		return !known && d.state == "unauthorized" && strings.HasPrefix(d.serial, "emulator-")
+	})
 }
 
 func booted(ctx context.Context, serial string) bool {

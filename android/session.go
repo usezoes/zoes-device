@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -29,7 +30,6 @@ const (
 
 type session struct {
 	info   device.Info
-	jar    string
 	remote string
 
 	mu      sync.Mutex
@@ -44,22 +44,18 @@ type session struct {
 }
 
 func openSession(ctx context.Context, info device.Info) (device.Session, error) {
-	jar, err := serverJar()
-	if err != nil {
-		return nil, err
-	}
 	s := &session{
 		info:    info,
-		jar:     jar,
 		remote:  fmt.Sprintf("/data/local/tmp/zoes-scrcpy-%08x.jar", rand.Int32()),
 		streams: map[*stream]struct{}{},
 	}
 	if err := s.refreshScreen(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := adb(ctx, "-s", info.ID, "push", jar, s.remote); err != nil {
+	if err := s.pushServer(ctx); err != nil {
 		return nil, err
 	}
+	var err error
 	s.control, err = s.startServer(ctx, serverOptions{control: true})
 	if err != nil {
 		s.Close()
@@ -67,6 +63,21 @@ func openSession(ctx context.Context, info device.Info) (device.Session, error) 
 	}
 	go io.Copy(io.Discard, s.control.conn) // device messages we don't use must not back up
 	return s, nil
+}
+
+// pushServer puts scrcpy's server on the device. adb pushes files only, so it passes through one.
+func (s *session) pushServer(ctx context.Context) error {
+	f, err := os.CreateTemp("", "zoes-scrcpy-*.jar")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(serverJar)
+	if err := errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	_, err = adb(ctx, "-s", s.info.ID, "push", f.Name(), s.remote)
+	return err
 }
 
 func (s *session) Info() device.Info { return s.info }
@@ -250,7 +261,7 @@ func (s *session) startServer(ctx context.Context, o serverOptions) (*server, er
 	srv.port = strings.TrimSpace(string(out))
 
 	script := "CLASSPATH=" + s.remote + " app_process / com.genymobile.scrcpy.Server " + strings.Join(serverArgs(o), " ")
-	srv.cmd = exec.Command(tool("adb"), "-s", srv.serial, "shell", script)
+	srv.cmd = command(context.Background(), "adb", "-s", srv.serial, "shell", script)
 	srv.cmd.Stdout, srv.cmd.Stderr = srv.output, srv.output
 	if err := srv.cmd.Start(); err != nil {
 		srv.removeForward()

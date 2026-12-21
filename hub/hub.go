@@ -26,6 +26,8 @@ type Hub struct {
 
 	mu   sync.Mutex
 	open map[string]*entry
+	// last is what each backend listed when it last could.
+	last map[device.Platform][]device.Info
 }
 
 type entry struct {
@@ -37,7 +39,7 @@ type entry struct {
 }
 
 func New(backends ...device.Backend) *Hub {
-	return &Hub{backends: backends, linger: linger, listWait: listWait, open: map[string]*entry{}}
+	return &Hub{backends: backends, linger: linger, listWait: listWait, open: map[string]*entry{}, last: map[device.Platform][]device.Info{}}
 }
 
 // Problem is a backend that can't run here, and why.
@@ -46,7 +48,8 @@ type Problem struct {
 	Message  string          `json:"message"`
 }
 
-// List returns every device the backends can see, and the backends that can't run.
+// List returns every device the backends can see, and the backends that can't run. One that didn't answer in time is
+// both: its devices are the ones it last listed, as simctl takes longer than that while a simulator boots.
 func (h *Hub) List(ctx context.Context) ([]device.Info, []Problem) {
 	var (
 		mu       sync.Mutex
@@ -67,10 +70,17 @@ func (h *Hub) List(ctx context.Context) ([]device.Info, []Problem) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
+			h.mu.Lock()
+			defer h.mu.Unlock()
 			if err != nil {
 				problems = append(problems, Problem{Platform: b.Platform(), Message: err.Error()})
+				if ctx.Err() == nil {
+					delete(h.last, b.Platform())
+				}
+				list = append(list, h.last[b.Platform()]...)
 				return
 			}
+			h.last[b.Platform()] = got
 			list = append(list, got...)
 		}()
 	}

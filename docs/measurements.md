@@ -34,6 +34,11 @@ an iPhone's picture stays at 0.25; only an encoder that overshoots (asked for le
 
 The first 1–2s run below 60 fps while the stream backs off from its 4M start.
 
+A Mac 150ms away, on a link that carries 20 Mbps: judging each window by its slowest frame settled at the 0.5M floor,
+0.25, since a key frame or a packet sent again takes a few trips. Judging it congested only when its quickest frame is
+late too: 0.8–1.6M, 0.35–0.5 (2 runs of 30s). The same runs near it: 9.7 → 10M uncapped, 0.9 → 1.0M at 1.5 Mbps,
+0.5 → 0.7M at 0.8 Mbps.
+
 Page in headless Chrome, uncapped: WebCodecs decoded 61 fps at 5.2M / 0.95.
 
 ## Android

@@ -112,6 +112,7 @@ type viewer struct {
 	inFlight []sent
 	acked    int
 	delay    time.Duration
+	least    time.Duration
 	backlog  int
 	dropped  int
 	frames   int
@@ -336,10 +337,11 @@ func (v *viewer) enqueue(b []byte) bool {
 	}
 }
 
+// lagging is for the pump only, as the controller is.
 func (v *viewer) lagging() bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return len(v.inFlight) > 0 && time.Since(v.inFlight[0].at) > maxLag
+	return len(v.inFlight) > 0 && time.Since(v.inFlight[0].at) > v.ctl.Trip()+maxLag
 }
 
 func (v *viewer) write(ctx context.Context) error {
@@ -365,7 +367,24 @@ func (v *viewer) write(ctx context.Context) error {
 	}
 }
 
+// read takes the viewer's messages. Input goes to the device in order on its own, since some takes seconds, such as
+// turning an Android device, and acks held behind it would read as a congested link.
 func (v *viewer) read(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	inputs := make(chan ClientMessage, 256)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case m := <-inputs:
+				if err := Input(ctx, v.sess, m); err != nil && ctx.Err() == nil {
+					v.sendError(ctx, err)
+				}
+			}
+		}
+	}()
 	for {
 		b, err := v.conn.ReadText(ctx)
 		if err != nil {
@@ -390,8 +409,10 @@ func (v *viewer) read(ctx context.Context) error {
 			}
 			v.pause <- m.Type == "pause"
 		default:
-			if err := Input(ctx, v.sess, m); err != nil {
-				v.sendError(ctx, err)
+			select {
+			case inputs <- m:
+			case <-ctx.Done():
+				return ctx.Err()
 			}
 		}
 	}
@@ -438,7 +459,11 @@ func (v *viewer) ack(seq uint32, backlog int) {
 	i := 0
 	for ; i < len(v.inFlight) && v.inFlight[i].seq <= seq; i++ {
 		v.acked += v.inFlight[i].bytes
-		v.delay = max(v.delay, now.Sub(v.inFlight[i].at))
+		took := now.Sub(v.inFlight[i].at)
+		v.delay = max(v.delay, took)
+		if v.least == 0 || took < v.least {
+			v.least = took
+		}
 	}
 	v.inFlight = v.inFlight[i:]
 	v.backlog = backlog
@@ -449,11 +474,15 @@ func (v *viewer) ack(seq uint32, backlog int) {
 func (v *viewer) sample() Sample {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	s := Sample{Window: tick, AckedBytes: v.acked, Delay: v.delay, Backlog: v.backlog, Dropped: v.dropped}
+	s := Sample{Window: tick, AckedBytes: v.acked, Delay: v.delay, Least: v.least, Backlog: v.backlog, Dropped: v.dropped}
 	if len(v.inFlight) > 0 {
 		s.Delay = max(s.Delay, time.Since(v.inFlight[0].at))
 	}
-	v.acked, v.delay, v.dropped = 0, 0, 0
+	s.SentBytes = s.AckedBytes
+	for _, f := range v.inFlight {
+		s.SentBytes += f.bytes
+	}
+	v.acked, v.delay, v.least, v.dropped = 0, 0, 0, 0
 	return s
 }
 

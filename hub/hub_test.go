@@ -92,3 +92,26 @@ func TestAStuckBackendDoesNotHideTheOthersDevices(t *testing.T) {
 		t.Fatalf("problems %v, want one for android", problems)
 	}
 }
+
+// slowBackend lists at once the first time and never after.
+type slowBackend struct {
+	fakeBackend
+	lists atomic.Int32
+}
+
+func (b *slowBackend) List(ctx context.Context) ([]device.Info, error) {
+	if b.lists.Add(1) == 1 {
+		return b.fakeBackend.List(ctx)
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestABackendThatTurnsSlowKeepsTheDevicesItListed(t *testing.T) {
+	h := New(&slowBackend{})
+	h.listWait = 20 * time.Millisecond
+	h.List(context.Background())
+	if list, problems := h.List(context.Background()); len(list) != 1 || list[0].ID != "A" || len(problems) != 1 {
+		t.Fatalf("%v %v", list, problems)
+	}
+}
