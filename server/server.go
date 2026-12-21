@@ -31,6 +31,8 @@ type Options struct {
 	// OriginPatterns are hosts besides the request's own that may open the stream socket, as in
 	// websocket.AcceptOptions.
 	OriginPatterns []string
+	// OnInput, when set, is called before each touch, key, button or setting from a viewer reaches device.
+	OnInput func(device string)
 	// MaxBitrate caps a viewer's stream; 0 means 10 Mbps.
 	MaxBitrate int
 	Log        *slog.Logger
@@ -137,11 +139,17 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	if hint, err := strconv.Atoi(r.URL.Query().Get("bitrate")); err == nil {
 		lim.Start = min(lim.Max, max(lim.Min, hint))
 	}
-	err = live.Run(ctx, sess, wsConn{c}, lim, s.opts.Log.With("device", sess.Info().ID))
+	err = live.Run(ctx, sess, wsConn{c}, lim, func() { s.used(sess) }, s.opts.Log.With("device", sess.Info().ID))
 	if websocket.CloseStatus(err) == -1 && !errors.Is(err, context.Canceled) {
 		s.opts.Log.Info("viewer left", "err", err)
 	}
 	c.CloseNow()
+}
+
+func (s *Server) used(sess device.Session) {
+	if s.opts.OnInput != nil {
+		s.opts.OnInput(sess.Info().ID)
+	}
 }
 
 type wsConn struct{ c *websocket.Conn }
@@ -217,6 +225,7 @@ func (s *Server) input(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.with(w, r, func(sess device.Session) {
+		s.used(sess)
 		if err := live.Input(r.Context(), sess, m); err != nil {
 			code := status(err)
 			if errors.Is(err, live.ErrNotInput) {

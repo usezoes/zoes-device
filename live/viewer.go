@@ -95,6 +95,8 @@ type viewer struct {
 	ctl  *Controller
 	lim  Limits
 	log  *slog.Logger
+	// onInput is told of each input before the device gets it; nil for none.
+	onInput func()
 
 	queue chan []byte
 	// wantKey asks for a fresh stream, so a viewer resumes on a key frame.
@@ -119,15 +121,16 @@ type viewer struct {
 	seq      uint32
 }
 
-// Run streams sess to conn until ctx ends or the viewer goes away.
-func Run(ctx context.Context, sess device.Session, conn Conn, lim Limits, log *slog.Logger) error {
+// Run streams sess to conn until ctx ends or the viewer goes away. onInput, when set, is called before each input the
+// viewer sends reaches the device.
+func Run(ctx context.Context, sess device.Session, conn Conn, lim Limits, onInput func(), log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if lim.Pixels == 0 {
 		s := sess.Screen()
 		lim.Pixels = s.Width * s.Height
 	}
-	v := &viewer{sess: sess, conn: conn, ctl: NewController(lim), lim: lim, log: log,
+	v := &viewer{sess: sess, conn: conn, onInput: onInput, ctl: NewController(lim), lim: lim, log: log,
 		queue: make(chan []byte, queueCap), wantKey: make(chan struct{}, 1), pause: make(chan bool, 1), overshoot: 1}
 	errs := make(chan error, 3)
 	go func() { errs <- v.read(ctx) }()
@@ -379,6 +382,9 @@ func (v *viewer) read(ctx context.Context) error {
 			case <-ctx.Done():
 				return
 			case m := <-inputs:
+				if v.onInput != nil {
+					v.onInput()
+				}
 				if err := Input(ctx, v.sess, m); err != nil && ctx.Err() == nil {
 					v.sendError(ctx, err)
 				}

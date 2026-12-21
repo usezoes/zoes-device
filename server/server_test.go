@@ -199,3 +199,22 @@ func TestTheAppInFrontArrivesAsAnEvent(t *testing.T) {
 		t.Fatalf("missing icon: %d", code)
 	}
 }
+
+func TestWhatAViewerDoesToADeviceIsToldAndWhatItReadsIsNot(t *testing.T) {
+	sess := &fakeSession{values: map[string]string{"appearance": "light"}, apps: make(chan device.App, 1)}
+	h := hub.New(&fakeBackend{sess: sess})
+	defer h.Close()
+	var told []string
+	srv := httptest.NewServer(New(h, Options{OnInput: func(id string) { told = append(told, id) }}))
+	defer srv.Close()
+	at := srv.URL + "/api/devices/A/"
+	call(t, "GET", at+"settings", "")
+	if len(told) != 0 {
+		t.Fatalf("told of a read: %v", told)
+	}
+	call(t, "POST", at+"input", `{"type":"rotate","orientation":"portrait"}`)
+	call(t, "POST", at+"settings", `{"key":"appearance","value":"dark"}`)
+	if len(told) != 2 || told[0] != "A" {
+		t.Fatalf("%v", told)
+	}
+}

@@ -39,6 +39,11 @@ for _, t := range tools.Tools(h) {
 }
 ```
 
+`tools.Guarded(h, guard)` gives the same tools, and asks `guard` before each use of a device: with the id of the device
+as it runs, and what the call is about to do, empty for one that only looks. A host with several agents can refuse one
+while another has the device, and stop a call that is under way. `server.Options.OnInput` tells it when a viewer uses the
+device.
+
 One gap: `device_screenshot` returns a `tools.Image` (JPEG bytes), and pocketd's tools return JSON text. Either
 pocketd learns MCP image content, or the wrapper saves the JPEG and returns its path, as `browser_screenshot` does.
 
