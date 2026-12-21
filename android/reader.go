@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strconv"
@@ -25,8 +26,11 @@ const (
 	// UiAutomation, as an instrumented test does: `uiautomator dump` took it for the two seconds of each read.
 	readerLinger       = 10 * time.Second
 	readerStartTimeout = 10 * time.Second
-	// readerTries is how many times in a row the reader may fail before a session reads with uiautomator alone.
+	// readerTries is how many times in a row the reader may fail before a session reads with uiautomator alone, and
+	// readerRest how long it does before it asks the reader again: what kept the reader from the screen, as a test
+	// that has UiAutomation, ends.
 	readerTries = 2
+	readerRest  = time.Minute
 	// maxDump is more than any screen's dump takes.
 	maxDump = 64 << 20
 )
@@ -123,10 +127,10 @@ func (r *reader) stop() {
 // dump is the screen as uiautomator writes it. It comes from the reader on the device, and from uiautomator itself
 // where the reader doesn't run. The caller holds uiMu.
 func (s *session) dump(ctx context.Context) ([]byte, error) {
-	if s.readerFails < readerTries {
+	if s.readerTurn.asks(time.Now()) {
 		out, err := s.read(ctx)
 		if err == nil {
-			s.readerFails = 0
+			s.readerTurn.answered()
 			return out, nil
 		}
 		if ctx.Err() != nil {
@@ -135,9 +139,34 @@ func (s *session) dump(ctx context.Context) ([]byte, error) {
 		if errors.Is(err, errClosed) {
 			return nil, err
 		}
-		s.readerFails++
+		if s.readerTurn.failed(time.Now()) {
+			slog.Warn("android: the screen reader gave no screen, so uiautomator reads it for now", "device", s.info.ID, "again_in", readerRest, "err", err)
+		}
 	}
 	return adb(ctx, "-s", s.info.ID, "exec-out", "uiautomator", "dump", "/dev/stdout")
+}
+
+// readerTurn is whether a session's next read is the reader's. After readerTries failures in a row it is
+// uiautomator's for readerRest, then the reader gets one more try, and so on until it answers.
+type readerTurn struct {
+	fails int
+	rests time.Time
+}
+
+func (t *readerTurn) asks(now time.Time) bool {
+	return t.fails < readerTries || !now.Before(t.rests)
+}
+
+func (t *readerTurn) answered() { t.fails = 0 }
+
+// failed counts a read the reader didn't answer, and says whether the reader rests now.
+func (t *readerTurn) failed(now time.Time) bool {
+	t.fails++
+	if t.fails < readerTries {
+		return false
+	}
+	t.rests = now.Add(readerRest)
+	return true
 }
 
 // read asks the reader, starting it where it isn't there: it leaves by itself once nothing has read for a while.

@@ -47,10 +47,10 @@ type session struct {
 	// uiMu has the screen read one at a time: Android ends a second uiautomator while one runs.
 	uiMu sync.Mutex
 	// reader is the screen reader on the device while it stays, which mu guards. readerThere is its jar having been
-	// pushed, and readerFails how many times in a row it didn't answer, which uiMu guards.
+	// pushed, and readerTurn whether the next read is its own, which uiMu guards.
 	reader      *reader
 	readerThere bool
-	readerFails int
+	readerTurn  readerTurn
 }
 
 func openSession(ctx context.Context, info device.Info) (device.Session, error) {

@@ -83,9 +83,15 @@ Linux, Pixel 9 emulator (Android 16, 1080×2424), through `GET api/devices/{id}/
 for a second to know it is idle. `android/reader` stays connected for 10s after a read, so it knows when the screen
 last changed. Android gives the screen to one such connection at a time: while the reader stays, another tool's
 `uiautomator` or an instrumented test asking for `UiAutomation` is refused, as it was for the two seconds of each
-`uiautomator dump`. What it writes was compared with `uiautomator`'s on eight screens, one on its side: the same nodes
-and attributes, but for `hint`, `drawing-order` and `NAF`, which nothing here reads. Tried on Android 16 only; where
-the reader doesn't start, the read is `uiautomator`'s.
+`uiautomator dump`. Each read starts the 10s again, so something that reads more often than that, as a recording
+does, keeps the screen from those tools for as long as it goes on. What it writes was compared with `uiautomator`'s on
+eight screens, one on its side: the same nodes and attributes, but for `hint`, `drawing-order` and `NAF`, which nothing
+here reads. Tried on Android 16 only. Where the reader doesn't start, the read is `uiautomator`'s; after two such reads
+in a row a session leaves the reader alone for a minute, says why in the log, and then tries it again.
+
+`android/reader/reader.jar` is built by `android/reader/build.sh` with the JDK, platform and build tools it names,
+which give the same bytes each time. `reader.sha256` has the hashes of the source and of the jar, and a test fails
+when either file is not the one named there.
 
 The emulator hands over its pixels in ~0.12s whatever is on the screen, and packing them takes ~0.09s here; its own PNG
 takes as long as the picture is hard to pack. A phone's pixels would cross a cable, so its screenshot is still its own.

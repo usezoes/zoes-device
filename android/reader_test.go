@@ -3,6 +3,9 @@ package android
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -32,6 +35,45 @@ func TestAReaderWithNoDumpGivesWhatUiautomatorDoes(t *testing.T) {
 	_, old := flattenUI([]byte("ERROR: could not get idle state."), device.Screen{Width: 1, Height: 1})
 	if none == nil || old == nil {
 		t.Fatalf("got %v, want %v", none, old)
+	}
+}
+
+func TestAReaderThatFailedIsAskedAgainAfterARest(t *testing.T) {
+	var turn readerTurn
+	now := time.Now()
+	if !turn.asks(now) || turn.failed(now) || !turn.asks(now) {
+		t.Fatal("one failure must leave the next read to the reader")
+	}
+	if !turn.failed(now) || turn.asks(now) || turn.asks(now.Add(readerRest-time.Second)) {
+		t.Fatal("after two failures in a row the reader rests")
+	}
+	later := now.Add(readerRest)
+	if !turn.asks(later) {
+		t.Fatal("the reader is never asked again")
+	}
+	if !turn.failed(later) || turn.asks(later.Add(time.Second)) {
+		t.Fatal("a reader that fails again rests again")
+	}
+	turn.answered()
+	if !turn.asks(later) || turn.failed(later) {
+		t.Fatal("an answer starts the count over")
+	}
+}
+
+func TestTheReaderJarIsTheOneBuiltFromItsSource(t *testing.T) {
+	pins, err := os.ReadFile("reader/reader.sha256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile("reader/Reader.java")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string][]byte{"Reader.java": source, "reader.jar": readerJar} {
+		want := fmt.Sprintf("%x  %s\n", sha256.Sum256(body), name)
+		if !strings.Contains(string(pins), want) {
+			t.Errorf("%s isn't the one reader.sha256 names: run android/reader/build.sh and commit what it writes", name)
+		}
 	}
 }
 
