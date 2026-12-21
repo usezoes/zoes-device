@@ -64,6 +64,8 @@ func New(h *hub.Hub, opts Options) *Server {
 	s.mux.HandleFunc("GET /api/devices/{id}/app", s.watchApps)
 	s.mux.HandleFunc("GET /api/devices/{id}/apps/{app}/icon", s.appIcon)
 	s.mux.HandleFunc("GET /api/devices/{id}/usage", s.usage)
+	s.mux.HandleFunc("GET /api/devices/{id}/logs", s.logs)
+	s.mux.HandleFunc("GET /api/devices/{id}/crashes", s.crashes)
 	s.mux.HandleFunc("GET /api/devices/{id}/settings", s.settings)
 	s.mux.HandleFunc("POST /api/devices/{id}/settings", s.setSetting)
 	return s
