@@ -33,6 +33,19 @@ type Apps interface {
 	Usage(ctx context.Context, app App) (Usage, error)
 }
 
+// Installer is what a device can do with the apps its user put on it; the system's own are left out.
+type Installer interface {
+	// Installed are those apps by name, each with a PID when it runs.
+	Installed(ctx context.Context) ([]App, error)
+	// Install puts the app at path on the device, over an older one with its data kept: an .apk on Android, a .app
+	// built for the simulator on iOS. It returns the app's id.
+	Install(ctx context.Context, path string) (string, error)
+	Launch(ctx context.Context, id string) error
+	Terminate(ctx context.Context, id string) error
+	// Uninstall removes an app and its data.
+	Uninstall(ctx context.Context, id string) error
+}
+
 // SettingKind says how a page shows a setting: a choice of a few options, an on/off toggle, or steps along a range.
 type SettingKind string
 
