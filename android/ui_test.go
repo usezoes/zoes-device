@@ -33,6 +33,20 @@ func TestTheUIDumpFlattensToScreenFractions(t *testing.T) {
 	}
 }
 
+func TestAPasswordFieldIsSecure(t *testing.T) {
+	const fields = `<hierarchy rotation="0">` +
+		`<node text="" resource-id="app:id/user" class="android.widget.EditText" content-desc="" clickable="true" enabled="true" password="false" bounds="[0,0][500,100]"/>` +
+		`<node text="••••" resource-id="app:id/pin" class="android.widget.EditText" content-desc="" clickable="true" enabled="true" password="true" bounds="[0,100][500,200]"/>` +
+		`</hierarchy>`
+	got, err := flattenUI([]byte(fields), device.Screen{Width: 1000, Height: 2000})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if got[0].Secure || !got[1].Secure {
+		t.Fatalf("secure is %v for the name and %v for the PIN", got[0].Secure, got[1].Secure)
+	}
+}
+
 func TestADumpThatIsNotXMLIsAnError(t *testing.T) {
 	if _, err := flattenUI([]byte("ERROR: could not get idle state."), device.Screen{Width: 1, Height: 1}); err == nil {
 		t.Fatal("no error")
