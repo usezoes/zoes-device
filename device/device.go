@@ -101,7 +101,9 @@ type Element struct {
 	ID      string `json:"id,omitempty"`
 	Value   string `json:"value,omitempty"`
 	Enabled bool   `json:"enabled"`
-	Frame   Rect   `json:"frame"`
+	// Secure is a field that hides what is typed in it, where the device says so.
+	Secure bool `json:"secure,omitempty"`
+	Frame  Rect `json:"frame"`
 }
 
 type Rect struct {

@@ -2,9 +2,12 @@ package tools
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
+	"slices"
 	"strings"
 	"testing"
 
@@ -58,5 +61,34 @@ func TestEverySchemaIsValidJSON(t *testing.T) {
 		if err := json.Unmarshal([]byte(tool.Schema), &v); err != nil || v["type"] != "object" {
 			t.Errorf("%s: %v", tool.Name, err)
 		}
+	}
+}
+
+// heard is a keyboard that says which keys went down (+) and up (-), and fails at one of them.
+type heard struct {
+	keys  []string
+	fails string
+}
+
+func (h *heard) Key(_ context.Context, k device.Key) error {
+	way := "-"
+	if k.Down {
+		way = "+"
+	}
+	h.keys = append(h.keys, way+k.Code)
+	if k.Down && k.Code == h.fails {
+		return errors.New("lost")
+	}
+	return nil
+}
+
+func TestKeysHeldTogetherAreAllLetGoTheLastOneFirst(t *testing.T) {
+	var kb heard
+	if err := chord(t.Context(), &kb, []string{"ControlLeft", "KeyA"}); err != nil || !slices.Equal(kb.keys, []string{"+ControlLeft", "+KeyA", "-KeyA", "-ControlLeft"}) {
+		t.Fatalf("%v %v", kb.keys, err)
+	}
+	kb = heard{fails: "KeyA"}
+	if err := chord(t.Context(), &kb, []string{"ControlLeft", "KeyA", "KeyB"}); err == nil || !slices.Equal(kb.keys, []string{"+ControlLeft", "+KeyA", "-KeyA", "-ControlLeft"}) {
+		t.Fatalf("one that failed leaves none held: %v %v", kb.keys, err)
 	}
 }

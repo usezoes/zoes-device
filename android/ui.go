@@ -16,6 +16,7 @@ type uiNode struct {
 	ID        string   `xml:"resource-id,attr"`
 	Clickable bool     `xml:"clickable,attr"`
 	Enabled   bool     `xml:"enabled,attr"`
+	Password  bool     `xml:"password,attr"`
 	Bounds    string   `xml:"bounds,attr"`
 	Children  []uiNode `xml:"node"`
 }
@@ -25,6 +26,8 @@ type uiHierarchy struct {
 }
 
 func (s *session) UI(ctx context.Context) ([]device.Element, error) {
+	s.uiMu.Lock()
+	defer s.uiMu.Unlock()
 	if err := s.refreshScreen(ctx); err != nil {
 		return nil, err
 	}
@@ -70,6 +73,7 @@ func (n uiNode) element(screen device.Screen) (device.Element, bool) {
 		Label:   n.Desc,
 		ID:      n.ID,
 		Enabled: n.Enabled,
+		Secure:  n.Password,
 		Frame:   device.Rect{X: float64(x1) / w, Y: float64(y1) / h, W: float64(x2-x1) / w, H: float64(y2-y1) / h},
 	}
 	if el.Label == "" {

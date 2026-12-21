@@ -43,6 +43,9 @@ type session struct {
 	lost chan struct{}
 
 	mods modifiers
+
+	// uiMu has the screen read one at a time: Android ends a second uiautomator while one runs.
+	uiMu sync.Mutex
 }
 
 func openSession(ctx context.Context, info device.Info) (device.Session, error) {
