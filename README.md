@@ -58,10 +58,12 @@ Server → page, binary: `[flags][seq u32 BE][AVCC access unit]`, flags bit 0 = 
 Server → page, text: `device` (info, screen, features), `config` (codec string, base64 avcC, bitrate, scale), `stats`, `error`.
 Page → server, text: `ack {seq, backlog}` every 100ms, `touch {phase, x, y}` with x and y as 0–1 fractions,
 `press {button}`, `type {text}`, `key {code, down}` with a DOM `KeyboardEvent.code`, `rotate {orientation}`,
-`keyframe`, `pause` and `resume` (a hidden page stops the encoder).
+`keyframe`, `pause` and `resume` (a hidden page stops the encoder), `size {long}` with the picture's long side in
+pixels as the viewer draws it (the picture is then encoded no larger; `features.size` says a server takes it).
 
 `?bitrate=<bps>` on the stream's address picks the starting rate; the page passes the last rate it settled at, so a
-slow link doesn't open frozen. Until the link first congests the rate doubles every half second.
+slow link doesn't open frozen. Until the link first congests the rate doubles every half second. `&size=<pixels>` is
+`size` for a viewer that knows as it connects.
 
 | HTTP | |
 |---|---|

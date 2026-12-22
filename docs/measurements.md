@@ -68,6 +68,46 @@ less. What it learned is kept while the screen is still: scrolling, an 8s pause,
 back at 53 fps and 98ms delay at once. 60 fps on Android over a slow link still needs a real device's hardware encoder
 to confirm.
 
+### A picture no larger than it is drawn
+
+M3 Pro, the same emulator with `-gpu host`, Settings scrolling, a viewer on loopback that starts at the 10M ceiling as
+Zoes' desktop does. The machine was busy with other work throughout (load 9–15 on 11 cores), so the two sides took
+turns: six runs of 25s each, the median with the range in brackets.
+
+| | Before, full size | Now, drawn 1032 px long (scale 0.45) |
+|---|---|---|
+| fps | 50 (44–57) | 58 (48–59) |
+| Gap between frames, p99 | 270ms (69–402) | 35ms (30–102) |
+| Frames over 50ms after the one before | 33 (15–38) | 4 (2–32) |
+| `mediaswcodec` in the guest, of one core | 166% (140–176) | 47% (44–67) |
+
+Three things were wrong, in the order they were found:
+
+- **A stream every few seconds.** The software encoder's rate swings with what is on the screen, `live.Overshoot`
+  followed it, and each move of more than 15% opened a new stream: six in 30s on a link that was never congested.
+  Overshoot is now followed only below the ceiling, where the link is what limits the stream.
+- **The picture stood still for each one.** Opening a stream took 0.35–1.0s and closing the old one 0.4–0.55s, both
+  on the goroutine that forwards frames. Both now happen off it.
+- **Every pixel of the screen was encoded.** The encoder is what limits a full-size stream: it takes 1.4–1.8 of the
+  guest's 4 cores, and what is left draws the screen late. A viewer now says how long it draws the picture (`size`,
+  or `&size=` as it connects) and the picture is encoded no larger. At the desktop canvas's default zoom that is
+  0.45 of the screen, a fifth of the pixels.
+
+The first two alone, still at full size, made no difference to the frame rate that could be measured: over eleven
+runs a side in two rounds the median was 30 fps against 27. In the round of six that kept the gaps (load 12–18), p99
+was 184ms (94–386) against 357ms (136–520), with the encoder at 167% of a core either way. A full-size stream is still
+the encoder's to limit, and a loaded host shows it: at load 14–33, five runs a side, it ran at 17–42 fps before and
+3–45 now, two of those five nearly still, while the sized one held 35–55.
+
+Asking for fewer bits at the smaller size changed little (10M, 4M and 2M ceilings, three runs each: the encoder at
+47%, 45% and 39% of a core on the calm run of each, inside the spread between runs), so the ceiling is left alone.
+
+A link capped at 1.5 Mbps, three runs of 30s a side from a viewer that gives no size, settles where it did, at
+0.12–0.25M asked and scale 0.15–0.2: 41–53 fps before and 38–59 now, with a p99 gap of 203–531ms before and 51–149ms
+now.
+
+The largest gap in a run is the bench's own, since the screen is still until the scroll starts 2s in.
+
 ### Reading the screen
 
 Linux, Pixel 9 emulator (Android 16, 1080×2424), through `GET api/devices/{id}/ui` and `screenshot`.

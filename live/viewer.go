@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mingo023/zoes-device/device"
@@ -57,6 +58,8 @@ type ClientMessage struct {
 	Down bool   `json:"down,omitempty"`
 	// rotate
 	Orientation string `json:"orientation,omitempty"`
+	// size: the picture's long side in pixels as the viewer draws it.
+	Long int `json:"long,omitempty"`
 	// "keyframe" asks for a fresh key frame, after the viewer's decoder failed or fell behind. "pause" stops the
 	// stream while the viewer can't be seen, and "resume" starts it again.
 }
@@ -109,6 +112,11 @@ type viewer struct {
 	// was asked for; pump only.
 	produced  int
 	overshoot float64
+	// long is the screen's long side and drawn the picture's, as the viewer last said it draws it. The other two are
+	// for the pump only.
+	long                int
+	drawn               atomic.Int64
+	lastDrawn, sizedFor int
 
 	mu       sync.Mutex
 	inFlight []sent
@@ -126,12 +134,14 @@ type viewer struct {
 func Run(ctx context.Context, sess device.Session, conn Conn, lim Limits, onInput func(), log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	s := sess.Screen()
 	if lim.Pixels == 0 {
-		s := sess.Screen()
 		lim.Pixels = s.Width * s.Height
 	}
 	v := &viewer{sess: sess, conn: conn, onInput: onInput, ctl: NewController(lim), lim: lim, log: log,
-		queue: make(chan []byte, queueCap), wantKey: make(chan struct{}, 1), pause: make(chan bool, 1), overshoot: 1}
+		queue: make(chan []byte, queueCap), wantKey: make(chan struct{}, 1), pause: make(chan bool, 1), overshoot: 1,
+		long: max(s.Width, s.Height), lastDrawn: lim.Drawn, sizedFor: lim.Drawn}
+	v.drawn.Store(int64(lim.Drawn))
 	errs := make(chan error, 3)
 	go func() { errs <- v.read(ctx) }()
 	go func() { errs <- v.write(ctx) }()
@@ -141,22 +151,55 @@ func Run(ctx context.Context, sess device.Session, conn Conn, lim Limits, onInpu
 	return err
 }
 
-// options asks the encoder for less than the link carries by as much as it has been running over.
+// options asks the encoder for less than the link carries by as much as it has been running over, and for a picture
+// no larger than the viewer draws. A link that carries the ceiling isn't what limits the stream, so there an encoder
+// running over is left alone: following it means a new stream every few seconds.
 func (v *viewer) options(bitrate int) device.StreamOptions {
-	ask := int(float64(bitrate) / v.overshoot)
-	return device.StreamOptions{Bitrate: ask, Scale: Fit(ask, v.lim.Pixels, v.lim.FPS), FPS: v.lim.FPS, KeyInterval: keyEvery}
+	ask := bitrate
+	if bitrate < v.lim.Max {
+		ask = int(float64(bitrate) / v.overshoot)
+	}
+	scale := min(Fit(ask, v.lim.Pixels, v.lim.FPS), Cap(v.sizedFor, v.long))
+	return device.StreamOptions{Bitrate: ask, Scale: scale, FPS: v.lim.FPS, KeyInterval: keyEvery}
 }
 
-// pump moves frames from the device to the queue. A new bitrate opens a second stream, and the viewer moves to it
-// on its first key frame, so a change never shows a gap. While the viewer is paused no stream is open.
+// resize sizes the next stream for how the viewer draws once that has stood for a tick, so a viewer being zoomed
+// isn't sent a stream for each step. The first size counts at once: until it does the picture is the screen's own.
+func (v *viewer) resize() {
+	d := int(v.drawn.Load())
+	if d == v.lastDrawn || v.sizedFor == 0 {
+		v.sizedFor = d
+	}
+	v.lastDrawn = d
+}
+
+type opened struct {
+	stream device.Stream
+	opts   device.StreamOptions
+	err    error
+}
+
+// pump moves frames from the device to the queue. A new bitrate or size opens a second stream, and the viewer moves
+// to it on its first key frame, so a change never shows a gap. That stream opens and the old one closes off the pump:
+// each takes up to a second, and the picture would stand still for it. While the viewer is paused no stream is open.
 func (v *viewer) pump(ctx context.Context) error {
 	var cur, next device.Stream
 	var opts, nextOpts device.StreamOptions
+	// wanted is a key frame asked for while a stream was opening, which that stream's first frame answers.
+	var opening, wanted bool
+	arrived := make(chan opened, 1)
 	defer func() {
 		for _, st := range []device.Stream{cur, next} {
 			if st != nil {
 				st.Close()
 			}
+		}
+		if opening {
+			go func() {
+				if o := <-arrived; o.err == nil {
+					o.stream.Close()
+				}
+			}()
 		}
 	}()
 	var params *h264.Params
@@ -179,16 +222,11 @@ func (v *viewer) pump(ctx context.Context) error {
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	start := func(o device.StreamOptions) {
-		if next != nil {
-			next.Close()
-		}
-		s, err := v.sess.OpenStream(ctx, o)
-		if err != nil {
-			v.log.Warn("couldn't open a stream", "bitrate", o.Bitrate, "err", err)
-			next = nil
-			return
-		}
-		next, nextOpts = s, o
+		opening = true
+		go func() {
+			st, err := v.sess.OpenStream(ctx, o)
+			arrived <- opened{st, o, err}
+		}()
 	}
 	for {
 		var curFrames, nextFrames <-chan device.Frame
@@ -217,6 +255,29 @@ func (v *viewer) pump(ctx context.Context) error {
 			if err := begin(); err != nil {
 				return err
 			}
+		case o := <-arrived:
+			opening = false
+			switch {
+			case o.err != nil && cur == nil && !paused:
+				v.sendError(ctx, o.err)
+				return o.err
+			case o.err != nil:
+				v.log.Warn("couldn't open a stream", "bitrate", o.opts.Bitrate, "err", o.err)
+				if wanted {
+					select {
+					case v.wantKey <- struct{}{}:
+					default:
+					}
+				}
+			case paused:
+				go o.stream.Close()
+			case cur == nil:
+				cur, opts, keyed = o.stream, o.opts, false
+				since, v.produced = time.Now(), 0
+			default:
+				next, nextOpts = o.stream, o.opts
+			}
+			wanted = false
 		case <-t.C:
 			if paused {
 				continue
@@ -227,12 +288,16 @@ func (v *viewer) pump(ctx context.Context) error {
 			v.produced = 0
 			s := v.sample()
 			b := v.ctl.Update(time.Now(), s)
-			if next == nil && changed(opts, v.options(b)) {
+			v.resize()
+			if next == nil && !opening && changed(opts, v.options(b)) {
 				start(v.options(b))
 			}
 			v.sendStats(opts, s)
 		case <-v.wantKey:
-			if !paused && next == nil {
+			switch {
+			case opening:
+				wanted = true
+			case !paused && next == nil:
 				start(v.options(v.ctl.Bitrate()))
 			}
 		case f, ok := <-nextFrames:
@@ -244,7 +309,7 @@ func (v *viewer) pump(ctx context.Context) error {
 			if !f.Key {
 				continue
 			}
-			cur.Close()
+			go cur.Close()
 			cur, opts, next = next, nextOpts, nil
 			keyed = false
 			since, v.produced = time.Now(), 0
@@ -261,6 +326,10 @@ func (v *viewer) pump(ctx context.Context) error {
 					cur, opts, next = next, nextOpts, nil
 					keyed = false
 					since, v.produced = time.Now(), 0
+					continue
+				}
+				if opening {
+					cur = nil
 					continue
 				}
 				v.sendError(ctx, err)
@@ -408,6 +477,8 @@ func (v *viewer) read(ctx context.Context) error {
 			case v.wantKey <- struct{}{}:
 			default:
 			}
+		case "size":
+			v.drawn.Store(int64(m.Long))
 		case "pause", "resume":
 			select {
 			case <-v.pause:

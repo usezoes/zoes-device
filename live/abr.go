@@ -11,6 +11,8 @@ type Limits struct {
 	// Pixels is the screen's area; with FPS it decides how far the picture must shrink to hold the frame rate.
 	Pixels int
 	FPS    int
+	// Drawn is the picture's long side in pixels as the viewer draws it, until it says otherwise; 0 is unknown.
+	Drawn int
 }
 
 // bitsPerPixel is what VideoToolbox needs per pixel per frame to hold 60 fps through a scroll: below it, the encoder
@@ -22,6 +24,15 @@ func Fit(bitrate, pixels, fps int) float64 {
 	s := math.Sqrt(float64(bitrate) / (bitsPerPixel * float64(pixels) * float64(fps)))
 	s = math.Floor(s*20) / 20
 	return min(1, max(0.15, s))
+}
+
+// Cap is the largest scale worth sending a viewer that draws the picture drawn pixels along a screen long pixels
+// long: the step of 0.05 at or above it. A viewer that hasn't said gets 1.
+func Cap(drawn, long int) float64 {
+	if drawn <= 0 || long <= 0 {
+		return 1
+	}
+	return min(1, max(0.15, math.Ceil(float64(drawn)/float64(long)*20)/20))
 }
 
 // Sample is what one viewer's link did over the last window.
