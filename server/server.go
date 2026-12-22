@@ -150,13 +150,18 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	scr := sess.Screen()
-	b, _ := json.Marshal(map[string]any{"type": "device", "info": sess.Info(), "screen": scr, "features": features(sess)})
+	can := features(sess)
+	// A viewer sends "size" only where it is taken: a server before it answered that it wasn't input.
+	can["size"] = true
+	b, _ := json.Marshal(map[string]any{"type": "device", "info": sess.Info(), "screen": scr, "features": can})
 	c.Write(ctx, websocket.MessageText, b)
 	lim := live.Limits{Min: 500_000, Start: 2_000_000, Max: s.opts.MaxBitrate, Pixels: scr.Width * scr.Height, FPS: 60}
 	// A viewer back on a link it knows starts where it last settled rather than finding it again.
 	if hint, err := strconv.Atoi(r.URL.Query().Get("bitrate")); err == nil {
 		lim.Start = min(lim.Max, max(lim.Min, hint))
 	}
+	// A viewer that says how large it draws the picture opens on one that size, not a full one it then leaves.
+	lim.Drawn, _ = strconv.Atoi(r.URL.Query().Get("size"))
 	err = live.Run(ctx, sess, wsConn{c}, lim, func() { s.used(sess) }, s.opts.Log.With("device", sess.Info().ID))
 	if websocket.CloseStatus(err) == -1 && !errors.Is(err, context.Canceled) {
 		s.opts.Log.Info("viewer left", "err", err)

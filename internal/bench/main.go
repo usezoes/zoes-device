@@ -26,12 +26,14 @@ func main() {
 	sec := flag.Int("sec", 20, "seconds to run")
 	kbps := flag.Int("kbps", 0, "cap the link at this many kilobits a second; 0 is uncapped")
 	motion := flag.Bool("motion", true, "scroll the screen up and down while measuring")
+	query := flag.String("query", "", "what to ask the stream for, as the page's address does: bitrate=12000000")
 	flag.Parse()
 	u, err := url.Parse(strings.TrimSuffix(*base, "/") + "/api/devices/" + url.PathEscape(*dev) + "/stream")
 	if err != nil {
 		log.Fatal(err)
 	}
 	u.Scheme = strings.Replace(u.Scheme, "http", "ws", 1)
+	u.RawQuery = *query
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(*sec+10)*time.Second)
 	defer cancel()
 	c, _, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{HTTPHeader: map[string][]string{"Origin": {strings.Replace(u.Scheme, "ws", "http", 1) + "://" + u.Host}}})

@@ -166,3 +166,14 @@ func TestALinkMovedToALongerRouteIsMeasuredAgain(t *testing.T) {
 		t.Fatalf("trip %v, %d bps", c.Trip(), c.Bitrate())
 	}
 }
+
+func TestTheCapIsTheStepAtOrAboveWhatTheViewerDraws(t *testing.T) {
+	for _, c := range []struct {
+		drawn, long int
+		want        float64
+	}{{0, 2424, 1}, {1032, 2424, 0.45}, {1200, 2400, 0.5}, {4000, 2424, 1}, {10, 2424, 0.15}} {
+		if got := Cap(c.drawn, c.long); got != c.want {
+			t.Errorf("drawing %d of %d: scale %v, want %v", c.drawn, c.long, got, c.want)
+		}
+	}
+}
